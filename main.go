@@ -11,7 +11,6 @@ import (
 	_ "embed"
 	"errors"
 	"flag"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/UNO-SOFT/cli"
 	dump "github.com/UNO-SOFT/dokuwiki-go/dump"
@@ -132,6 +132,52 @@ func Main() error {
 		},
 	}
 
+	recentCmd := cli.Command{Name: "recent",
+		Exec: func(ctx context.Context, state *cli.State) error {
+			args := state.Args
+			var t time.Time
+			if len(args) != 0 {
+				var err error
+				if t, err = time.Parse(time.RFC3339, args[0]); err != nil {
+					return err
+				}
+			}
+			{
+				var req dokuwiki.CoreGetRecentPageChangesJSONRequestBody
+				if !t.IsZero() {
+					req.Timestamp = int(t.Unix())
+				}
+				info, err := cl.CoreGetRecentPageChangesWithResponse(ctx, req)
+				if err == nil {
+					err = dokuwiki.CheckResponse(info)
+				}
+				if err != nil {
+					return err
+				}
+				logger.Info("got", "status", info.Status())
+				json.MarshalWrite(os.Stdout, info.GetJSON200().Result)
+				os.Stdout.Write([]byte{'\n'})
+			}
+			{
+				var req dokuwiki.CoreGetRecentMediaChangesJSONRequestBody
+				if !t.IsZero() {
+					req.Timestamp = int(t.Unix())
+				}
+				info, err := cl.CoreGetRecentMediaChangesWithResponse(ctx, req)
+				if err == nil {
+					err = dokuwiki.CheckResponse(info)
+				}
+				if err != nil {
+					return err
+				}
+				logger.Info("got", "status", info.Status())
+				json.MarshalWrite(os.Stdout, info.GetJSON200().Result)
+			}
+			os.Stdout.Write([]byte{'\n'})
+			return nil
+		},
+	}
+
 	var wikiURL string
 
 	flags = flag.NewFlagSet("dump", flag.ContinueOnError)
@@ -144,6 +190,11 @@ func Main() error {
 	flagDumpKeepTemp := flags.Bool("keep-tmp", false, "keep temporary directories")
 	flagDumpFlat := flags.Bool("flat", false, "flat, no directory hierarchy")
 	dumpCmd := cli.Command{Name: "dump", Flags: flags,
+		FlagConfigs: []cli.FlagConfig{
+			{Name: "output", Short: "o"},
+			{Name: "force", Short: "f"},
+			{Name: "keep-tmp", Short: "x"},
+		},
 		Exec: func(ctx context.Context, state *cli.State) error {
 			args := state.Args
 			destDir := *flagDumpDest
@@ -247,7 +298,7 @@ func Main() error {
 			cmd := exec.CommandContext(ctx, htmldoc, args...)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			return cmd.Run()
-		}, FlagConfigs: []cli.FlagConfig{cli.FlagConfig{Name: "output", Short: "o"}, cli.FlagConfig{Name: "force", Short: "f"}, cli.FlagConfig{Name: "keep-tmp", Short: "x"}},
+		},
 	}
 
 	JP := func(dest *string, baseURL, path string) *string {
@@ -266,11 +317,16 @@ func Main() error {
 	flags.StringVar(&wikiURL, "wiki", "", "DokuWiki URL")
 	JP(&wikiURL, *flagBase, "/doku.php")
 	app := cli.Command{Name: "dokuwiki", Flags: flags,
+		FlagConfigs: []cli.FlagConfig{{Name: "verbose", Short: "v"}},
 		Usage:       "May need the @remoteapi group permission!",
-		SubCommands: []*cli.Command{&pageHistoryCmd, &pageHTMLCmd, &pageLinksCmd, &pageInfoCmd, &dumpCmd},
+		SubCommands: []*cli.Command{
+			&pageHistoryCmd, &pageHTMLCmd, &pageLinksCmd, &pageInfoCmd,
+			&dumpCmd,
+			&recentCmd,
+		},
 		Exec: func(ctx context.Context, state *cli.State) error {
 			return nil
-		}, FlagConfigs: []cli.FlagConfig{cli.FlagConfig{Name: "verbose", Short: "v"}},
+		},
 	}
 	if err := cli.Parse(&app, os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
