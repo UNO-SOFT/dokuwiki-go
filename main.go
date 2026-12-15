@@ -205,24 +205,7 @@ func Main() error {
 			if err != nil {
 				return err
 			}
-			htmldoc, dataDir, err := mkHtmldocDataDir(ctx)
-			if err != nil {
-				return err
-			}
-			defer os.RemoveAll(dataDir)
-			if *flagHtmldocDest == "" {
-				*flagHtmldocDest = "-"
-			}
-			args := append(append(make([]string, 0, 10+len(files)),
-				"--datadir", dataDir,
-				"--charset", *flagHtmldocEncoding,
-				"--browserwidth", strconv.Itoa(*flagHtmldocMaxWidth),
-				"-t", "pdf14",
-				"-f", *flagHtmldocDest,
-			), files...)
-			cmd := exec.CommandContext(ctx, htmldoc, args...)
-			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-			return cmd.Run()
+			return runHtmldoc(ctx, *flagHtmldocDest, *flagHtmldocEncoding, *flagHtmldocMaxWidth, files)
 		},
 	}
 
@@ -335,16 +318,17 @@ func Main() error {
 	}
 
 	flags = flag.NewFlagSet("convert", flag.ContinueOnError)
-	flagConvertOutput := flags.String("output", "", "destination directory")
-	flagConvertRoot := flags.String("root", "", "root wiki page ID (default: deduced from the dumped pages)")
+	flagConvertOutput := flags.String("output", "", "destination directory (or .pdf file with -htmldoc)")
+	flagConvertRoot := flags.String("root", "", "root wiki page ID for a hierarchical dump (default: deduced from the dumped pages)")
+	flagConvertHtmldoc := flags.Bool("htmldoc", false, "use htmldoc to generate a PDF")
 	convertCmd := cli.Command{Name: "convert", Flags: flags,
 		FlagConfigs: []cli.FlagConfig{{Name: "output", Short: "o"}},
-		Summary:     "convert hierarchical dump to flat htmldoc input",
-		Usage:       "convert -o OUTDIR [-root PAGE] INDIR [PAGE]",
+		Summary:     "convert a hierarchical or flat dump to flat htmldoc input",
+		Usage:       "convert -o OUT [-htmldoc] [-root PAGE] INDIR [PAGE]",
 		Exec: func(ctx context.Context, state *cli.State) error {
 			args := state.Args
 			if len(args) < 1 || len(args) > 2 {
-				return errors.New("convert: usage: convert -o OUTDIR [-root PAGE] INDIR [PAGE]")
+				return errors.New("convert: usage: convert -o OUT [-htmldoc] [-root PAGE] INDIR [PAGE]")
 			}
 			srcDir := args[0]
 			root := *flagConvertRoot
@@ -355,9 +339,30 @@ func Main() error {
 				root = args[1]
 			}
 			if *flagConvertOutput == "" {
-				return errors.New("convert: output directory required (-o)")
+				return errors.New("convert: output required (-o)")
 			}
-			return dump.Convert(ctx, srcDir, *flagConvertOutput, root)
+			destDir := *flagConvertOutput
+			if !*flagConvertHtmldoc && strings.HasSuffix(destDir, ".pdf") {
+				*flagConvertHtmldoc = true
+			}
+			if *flagConvertHtmldoc {
+				var err error
+				if destDir, err = os.MkdirTemp("", "dokuwiki-go-convert-*"); err != nil {
+					return err
+				}
+				defer os.RemoveAll(destDir)
+			}
+			if err := dump.Convert(ctx, srcDir, destDir, root); err != nil {
+				return err
+			}
+			if !*flagConvertHtmldoc {
+				return nil
+			}
+			files, err := htmldocInputs([]string{destDir})
+			if err != nil {
+				return err
+			}
+			return runHtmldoc(ctx, *flagConvertOutput, "utf-8", 1024, files)
 		},
 	}
 

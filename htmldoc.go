@@ -5,10 +5,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -206,4 +209,25 @@ func isHTMLFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+func runHtmldoc(ctx context.Context, dest, charset string, browserWidth int, files []string) error {
+	if dest == "" {
+		dest = "-"
+	}
+	htmldoc, dataDir, err := mkHtmldocDataDir(ctx)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dataDir)
+	args := append(append(make([]string, 0, 10+len(files)),
+		"--datadir", dataDir,
+		"--charset", charset,
+		"--browserwidth", strconv.Itoa(browserWidth),
+		"-t", "pdf14",
+		"-f", dest,
+	), files...)
+	cmd := exec.CommandContext(ctx, htmldoc, args...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }

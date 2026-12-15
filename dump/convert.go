@@ -26,6 +26,7 @@ import (
 type converter struct {
 	root      string
 	dstDir    string
+	flatSrc   bool
 	seenMedia map[string]struct{}
 }
 
@@ -36,8 +37,8 @@ type convertedPage struct {
 	flatRel  string
 }
 
-// Convert converts a hierarchical dump directory into a flat dump with
-// separate image files, suitable as input for htmldoc.
+// Convert converts a dump directory (hierarchical or already flat) into a
+// flat dump with separate image files, suitable as input for htmldoc.
 func Convert(ctx context.Context, srcDir, dstDir, root string) error {
 	if srcDir == "" {
 		return fmt.Errorf("convert: missing source directory")
@@ -57,6 +58,7 @@ func Convert(ctx context.Context, srcDir, dstDir, root string) error {
 
 	var pages []convertedPage
 	byRel := make(map[string]convertedPage)
+	var nested bool
 	err := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -71,6 +73,9 @@ func Convert(ctx context.Context, srcDir, dstDir, root string) error {
 		rel = filepath.ToSlash(rel)
 		if rel == "index.html" || !strings.HasSuffix(rel, ".html") {
 			return nil
+		}
+		if strings.Contains(rel, "/") {
+			nested = true
 		}
 		id, err := relToID(rel)
 		if err != nil {
@@ -87,18 +92,30 @@ func Convert(ctx context.Context, srcDir, dstDir, root string) error {
 	if len(pages) == 0 {
 		return fmt.Errorf("convert: no HTML pages found under %s", srcDir)
 	}
-	if root == "" {
-		ids := make([]string, 0, len(pages))
-		for _, pg := range pages {
-			ids = append(ids, pg.id)
+	_, err = os.Stat(filepath.Join(srcDir, ".html"))
+	flatSrc := !nested && err == nil
+	c.flatSrc = flatSrc
+	if flatSrc {
+		root = ""
+		for i, pg := range pages {
+			pg.flatHRef = "./" + pg.rel
+			pg.flatRel = pg.rel
+			pages[i] = pg
 		}
-		root = commonRoot(ids)
-		c.root = root
-	}
-	for i, pg := range pages {
-		pg.flatHRef = flatHRef(pg.id, root)
-		pg.flatRel = strings.TrimPrefix(pg.flatHRef, "./")
-		pages[i] = pg
+	} else {
+		if root == "" {
+			ids := make([]string, 0, len(pages))
+			for _, pg := range pages {
+				ids = append(ids, pg.id)
+			}
+			root = commonRoot(ids)
+			c.root = root
+		}
+		for i, pg := range pages {
+			pg.flatHRef = flatHRef(pg.id, root)
+			pg.flatRel = strings.TrimPrefix(pg.flatHRef, "./")
+			pages[i] = pg
+		}
 	}
 
 	titles, err := readIndexTitles(filepath.Join(srcDir, "index.html"), byRel)
@@ -121,11 +138,15 @@ func Convert(ctx context.Context, srcDir, dstDir, root string) error {
 		if title == "" {
 			title = pg.id
 		}
-		elts = append(elts, Element{
+		el := Element{
 			ID:      pg.id,
 			Title:   title,
 			visitor: v,
-		})
+		}
+		if flatSrc {
+			el.href = "./" + pg.flatRel
+		}
+		elts = append(elts, el)
 	}
 	fh, err := renameio.NewPendingFile(filepath.Join(dstDir, "index.html"), renameio.WithPermissions(0644))
 	if err != nil {
@@ -152,13 +173,15 @@ func (c *converter) convertPage(srcPath, dstPath string) error {
 	}
 
 	var errs []error
-	doc.Find("a[data-wiki-id]").Each(func(_ int, sel *goquery.Selection) {
-		id, ok := sel.Attr("data-wiki-id")
-		if !ok {
-			return
-		}
-		sel.SetAttr("href", flatHRef(id, c.root))
-	})
+	if !c.flatSrc {
+		doc.Find("a[data-wiki-id]").Each(func(_ int, sel *goquery.Selection) {
+			id, ok := sel.Attr("data-wiki-id")
+			if !ok {
+				return
+			}
+			sel.SetAttr("href", flatHRef(id, c.root))
+		})
+	}
 
 	doc.Find("img.media").Each(func(_ int, sel *goquery.Selection) {
 		src, ok := sel.Attr("src")
@@ -361,6 +384,33 @@ func isLocalImageRef(src string) bool {
 
 const goqueryMetaCT = `<meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>`
 
+func stripHeadMeta(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '<' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(s) && strings.ContainsRune(" \t\r\n", rune(s[j])) {
+			j++
+		}
+		if j+4 <= len(s) && strings.EqualFold(s[j:j+4], "meta") {
+			k := j + 4
+			if k >= len(s) || strings.ContainsRune(" \t\r\n/>", rune(s[k])) {
+				if end := strings.IndexByte(s[i:], '>'); end >= 0 {
+					i += end + 1
+					continue
+				}
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
 func ensureHTMLHead(s string) string {
 	s = strings.TrimLeft(s, " \t\r\n")
 	lower := strings.ToLower(s)
@@ -375,6 +425,18 @@ func ensureHTMLHead(s string) string {
 			rest := strings.TrimLeft(s[at:], " \t\r\n")
 			if strings.HasPrefix(strings.ToLower(rest), "<html>") {
 				s = s[:at] + "\n" + rest[len("<html>"):]
+			}
+		}
+	}
+	lower = strings.ToLower(s)
+	if headStart := strings.Index(lower, "<head"); headStart >= 0 {
+		if gt := strings.IndexByte(s[headStart:], '>'); gt >= 0 {
+			openEnd := headStart + gt + 1
+			if closeRel := strings.Index(lower[openEnd:], "</head>"); closeRel >= 0 {
+				inner := s[openEnd : openEnd+closeRel]
+				if strings.TrimSpace(stripHeadMeta(inner)) == "" {
+					return s[:openEnd] + metaCT + s[openEnd+closeRel:]
+				}
 			}
 		}
 	}

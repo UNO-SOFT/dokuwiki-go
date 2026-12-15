@@ -183,6 +183,67 @@ func TestConvertDeducedRoot(t *testing.T) {
 	}
 }
 
+func TestConvertFlatSource(t *testing.T) {
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	png := []byte("\x89PNG\r\n\x1a\nfake")
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	sum := sha256.Sum256(png)
+	imageName := base64.URLEncoding.EncodeToString(sum[:]) + ".png"
+
+	writeFile := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(srcDir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(".html", `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8" /></head>`+
+		`<body><a data-wiki-id="wiki:01_a" href="./01.html">Child</a></body></html>`)
+	writeFile("01.html", `<html><head>`+
+		`<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />`+
+		`<meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>`+
+		`</head><body><a data-wiki-id="wiki:01_a:02_b" href="./01.02.html">Leaf</a>`+
+		`<img class="media" src="`+dataURL+`"></body></html>`)
+	writeFile("01.02.html", `<html><head></head><body>Leaf</body></html>`)
+	writeFile("index.html", `<html><body><ul>`+
+		`<li><a href="./01.html">Child Title</a></li>`+
+		`<li><a href="./01.02.html">Leaf Title</a></li>`+
+		`</ul></body></html>`)
+
+	if err := Convert(context.Background(), srcDir, dstDir, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".html", "01.html", "01.02.html", "index.html", imageName} {
+		if _, err := os.Stat(filepath.Join(dstDir, name)); err != nil {
+			t.Errorf("missing output %s: %v", name, err)
+		}
+	}
+	child, err := os.ReadFile(filepath.Join(dstDir, "01.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(child), `http-equiv="Content-Type"`) != 1 {
+		t.Errorf("duplicate Content-Type metas in converted page:\n%s", child)
+	}
+	if !strings.Contains(string(child), `href="./01.02.html"`) {
+		t.Errorf("flat link not preserved:\n%s", child)
+	}
+	if !strings.Contains(string(child), `src="./`+imageName+`"`) {
+		t.Errorf("embedded image not extracted:\n%s", child)
+	}
+	index, err := os.ReadFile(filepath.Join(dstDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`href="./01.html"`, `href="./01.02.html"`, "Child Title", "Leaf Title"} {
+		if !strings.Contains(string(index), want) {
+			t.Errorf("index missing %q:\n%s", want, index)
+		}
+	}
+	if strings.Contains(string(index), `href="./.html"`) {
+		t.Errorf("index should not contain root entry:\n%s", index)
+	}
+}
+
 func TestRelToIDEscaped(t *testing.T) {
 	got, err := relToID("unosoft/alfa/bruno3/01_altal%C3%A1nos.html")
 	if err != nil {

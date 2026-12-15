@@ -59,6 +59,7 @@ type (
 		ID, Title string
 		Children  []string
 		Revision  int
+		href      string
 	}
 )
 
@@ -423,6 +424,9 @@ func (d *dumper) Dump(ctx context.Context, a string) ([]Element, error) {
 
 func (e *Element) HRef() string {
 	// TODO
+	if e.href != "" {
+		return e.href
+	}
 	if e.visitor != nil && e.visitor.flat {
 		return "./" + id2ref(mkod(strings.TrimPrefix(e.ID, e.visitor.root)))
 	}
