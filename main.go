@@ -330,6 +330,33 @@ func Main() error {
 		},
 	}
 
+	flags = flag.NewFlagSet("convert", flag.ContinueOnError)
+	flagConvertOutput := flags.String("output", "", "destination directory")
+	flagConvertRoot := flags.String("root", "", "root wiki page ID (default: deduced from the dumped pages)")
+	convertCmd := cli.Command{Name: "convert", Flags: flags,
+		FlagConfigs: []cli.FlagConfig{{Name: "output", Short: "o"}},
+		Summary:     "convert hierarchical dump to flat htmldoc input",
+		Usage:       "convert -o OUTDIR [-root PAGE] INDIR [PAGE]",
+		Exec: func(ctx context.Context, state *cli.State) error {
+			args := state.Args
+			if len(args) < 1 || len(args) > 2 {
+				return errors.New("convert: usage: convert -o OUTDIR [-root PAGE] INDIR [PAGE]")
+			}
+			srcDir := args[0]
+			root := *flagConvertRoot
+			if len(args) == 2 {
+				if root != "" {
+					return errors.New("convert: root page ID specified twice")
+				}
+				root = args[1]
+			}
+			if *flagConvertOutput == "" {
+				return errors.New("convert: output directory required (-o)")
+			}
+			return dump.Convert(ctx, srcDir, *flagConvertOutput, root)
+		},
+	}
+
 	JP := func(dest *string, baseURL, path string) *string {
 		var err error
 		if *dest, err = url.JoinPath(baseURL, path); err != nil {
@@ -350,7 +377,7 @@ func Main() error {
 		Usage:       "May need the @remoteapi group permission!",
 		SubCommands: []*cli.Command{
 			&pageHistoryCmd, &pageHTMLCmd, &pageLinksCmd, &pageInfoCmd,
-			&dumpCmd,
+			&dumpCmd, &convertCmd,
 			&recentCmd, &htmldocCmd,
 		},
 		Exec: func(ctx context.Context, state *cli.State) error {
