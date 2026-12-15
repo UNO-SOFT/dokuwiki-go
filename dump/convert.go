@@ -359,11 +359,27 @@ func isLocalImageRef(src string) bool {
 	return !strings.Contains(src, "://")
 }
 
+const goqueryMetaCT = `<meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>`
+
 func ensureHTMLHead(s string) string {
-	if !strings.HasPrefix(strings.ToLower(strings.TrimLeft(s, " \t\r\n")), "<!doctype") {
-		s = "<!DOCTYPE html>\n" + s
-	}
+	s = strings.TrimLeft(s, " \t\r\n")
 	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "<!doctype") {
+		s = "<!DOCTYPE html>\n" + s
+		lower = strings.ToLower(s)
+	}
+	// goquery wraps documents in <html>; dump's own output omits the opening tag.
+	if i := strings.Index(lower, "<!doctype"); i >= 0 {
+		if j := strings.IndexByte(s[i:], '>'); j >= 0 {
+			at := i + j + 1
+			rest := strings.TrimLeft(s[at:], " \t\r\n")
+			if strings.HasPrefix(strings.ToLower(rest), "<html>") {
+				s = s[:at] + "\n" + rest[len("<html>"):]
+			}
+		}
+	}
+	s = strings.Replace(s, goqueryMetaCT, strings.TrimSuffix(metaCT, "\n"), 1)
+	lower = strings.ToLower(s)
 	if strings.Contains(lower, `http-equiv="content-type"`) || strings.Contains(lower, "<meta charset") {
 		return s
 	}

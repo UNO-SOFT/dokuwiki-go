@@ -201,21 +201,25 @@ func Main() error {
 		FlagConfigs: []cli.FlagConfig{{Name: "outfile", Short: "f"}},
 		Summary:     "call htmldoc",
 		Exec: func(ctx context.Context, state *cli.State) error {
+			files, err := htmldocInputs(state.Args)
+			if err != nil {
+				return err
+			}
 			htmldoc, dataDir, err := mkHtmldocDataDir(ctx)
 			if err != nil {
 				return err
 			}
 			defer os.RemoveAll(dataDir)
-			args := append(append(make([]string, 0, 10+len(state.Args)),
-				"--charset", *flagHtmldocEncoding,
-				"--browserwidth", strconv.Itoa(*flagHtmldocMaxWidth),
-				"--datadir", dataDir,
-				"-t", "pdf14",
-				"-f", *flagHtmldocDest,
-			), state.Args...)
 			if *flagHtmldocDest == "" {
 				*flagHtmldocDest = "-"
 			}
+			args := append(append(make([]string, 0, 10+len(files)),
+				"--datadir", dataDir,
+				"--charset", *flagHtmldocEncoding,
+				"--browserwidth", strconv.Itoa(*flagHtmldocMaxWidth),
+				"-t", "pdf14",
+				"-f", *flagHtmldocDest,
+			), files...)
 			cmd := exec.CommandContext(ctx, htmldoc, args...)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			return cmd.Run()
@@ -308,10 +312,13 @@ func Main() error {
 				return err
 			}
 
+			if *flagDumpDest == "" {
+				*flagDumpDest = "-"
+			}
 			args = append(make([]string, 0, 10+len(elts)),
+				"--datadir", dataDir,
 				"--charset", *flagDumpEncoding,
 				"--browserwidth", strconv.Itoa(*flagDumpMaxWidth),
-				"--datadir", dataDir,
 				"-t", "pdf14",
 				"-f", *flagDumpDest,
 			)
@@ -320,9 +327,6 @@ func Main() error {
 					continue
 				}
 				args = append(args, filepath.Join(destDir, e.FileName()))
-			}
-			if *flagDumpDest == "" {
-				*flagDumpDest = "-"
 			}
 			cmd := exec.CommandContext(ctx, htmldoc, args...)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

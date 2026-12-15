@@ -51,7 +51,7 @@ Page subcommands take wiki page IDs as positional args (`namespace:page`):
 - `recent [RFC3339 timestamp]` — recent page and media changes.
 - `dump [flags] PAGE...`
 - `convert [flags] INDIR [PAGE]` — convert an existing hierarchical dump directory into the `dump -flat -separate-images` layout for `htmldoc`; `-o`/`-output` sets the destination directory (required). The root page ID is optional: pass it with `-root PAGE` or as the second positional argument; when omitted it is deduced as the longest common prefix (on `:`-separated components) of the page IDs found in the dump. Pass it explicitly when the dump covers only part of a subtree, since the deduced root would then sit deeper than the real one and shift all flat names. Extracts embedded `data:` images into content-hashed files, rewrites `a[data-wiki-id]` links to flat names, copies existing relative image files, and regenerates `index.html`.
-- `htmldoc [flags] FILE...` — directly invokes `htmldoc` with the embedded data dir when needed.
+- `htmldoc [flags] FILE...` — directly invokes `htmldoc` with the embedded data dir when needed. Directory arguments are expanded to their HTML pages, non-HTML files are skipped, and pages are passed in dump/index order (root `.html` first, then the link order of `index.html`) so htmldoc produces a correctly ordered TOC.
 
 `dump` flags:
 - `-output`/`-o` destination directory (or `.pdf` path; a `.pdf` suffix auto-enables `-htmldoc`).
